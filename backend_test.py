@@ -62,7 +62,7 @@ class ResearchAssistantAPITester:
             response = requests.post(
                 f"{self.api_url}/search-papers", 
                 json=payload, 
-                timeout=60  # Academic APIs can be slow
+                timeout=90  # Academic APIs can be slow
             )
             
             if response.status_code == 200:
