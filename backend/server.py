@@ -90,6 +90,82 @@ class AcademicAPIClient:
     async def close_session(self):
         if self.session:
             await self.session.close()
+    
+    def expand_queries(self, title: str) -> List[str]:
+        """
+        Decompose complex titles into multiple strategic queries for comprehensive search
+        """
+        import re
+        from itertools import combinations
+        
+        # Clean and normalize the title
+        title = title.strip()
+        
+        # Split by common delimiters and logical breaks
+        delimiters = [': ', ' and ', ' & ', ' - ', ': An ', ': A ', ' on ', ' in ', ' of ']
+        components = [title]
+        
+        for delimiter in delimiters:
+            new_components = []
+            for comp in components:
+                if delimiter.lower() in comp.lower():
+                    split_parts = [part.strip() for part in re.split(re.escape(delimiter), comp, flags=re.IGNORECASE)]
+                    new_components.extend([part for part in split_parts if len(part.strip()) > 3])
+                else:
+                    new_components.append(comp)
+            components = new_components
+        
+        # Remove duplicates and filter meaningful components
+        meaningful_components = []
+        for comp in components:
+            comp_clean = re.sub(r'^(an?|the)\s+', '', comp.strip(), flags=re.IGNORECASE)
+            if len(comp_clean) > 10 and comp_clean not in meaningful_components:
+                meaningful_components.append(comp_clean)
+        
+        # Limit to most important components (avoid query explosion)
+        meaningful_components = meaningful_components[:4]
+        
+        queries = []
+        
+        # 1. Original full title
+        queries.append(title)
+        
+        # 2. Individual components
+        for component in meaningful_components:
+            queries.append(component)
+        
+        # 3. Pairwise combinations
+        for pair in combinations(meaningful_components, 2):
+            queries.append(f"{pair[0]} AND {pair[1]}")
+        
+        # 4. Academic query patterns for key components
+        academic_patterns = [
+            'systematic review',
+            'meta-analysis', 
+            'literature review',
+            'clinical trial',
+            'policy analysis',
+            'economic analysis',
+            'epidemiological study'
+        ]
+        
+        # Add academic patterns to top 2 components
+        for component in meaningful_components[:2]:
+            for pattern in academic_patterns[:3]:  # Limit patterns to avoid explosion
+                if pattern.lower() not in component.lower():
+                    queries.append(f'"{component}" {pattern}')
+        
+        # 5. Remove duplicates and return unique queries
+        unique_queries = []
+        seen = set()
+        for query in queries:
+            query_norm = query.lower().strip()
+            if query_norm not in seen and len(query.strip()) > 5:
+                unique_queries.append(query)
+                seen.add(query_norm)
+        
+        # Limit total queries to prevent API overload
+        return unique_queries[:15]
 
     async def search_pubmed(self, query: str, max_results: int = 100) -> List[Paper]:
         """Search PubMed using E-utilities API"""
