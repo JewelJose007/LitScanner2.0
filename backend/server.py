@@ -288,55 +288,68 @@ class AcademicAPIClient:
         return papers
 
     async def search_semantic_scholar(self, query: str, max_results: int = 100) -> List[Paper]:
-        """Search Semantic Scholar API"""
+        """Search Semantic Scholar API with query expansion"""
         papers = []
         session = await self.get_session()
         
+        # Expand queries for comprehensive search
+        expanded_queries = self.expand_queries(query)
+        
         try:
-            url = "https://api.semanticscholar.org/graph/v1/paper/search"
-            params = {
-                "query": query,
-                "limit": min(max_results, 100),
-                "fields": "title,authors,abstract,year,journal,citationCount,openAccessPdf,externalIds"
-            }
-            
-            async with session.get(url, params=params) as response:
-                if response.status == 200:
-                    data = await response.json()
+            # Search each expanded query
+            for search_query in expanded_queries[:6]:  # Limit for API rate limits
+                try:
+                    url = "https://api.semanticscholar.org/graph/v1/paper/search"
+                    params = {
+                        "query": search_query,
+                        "limit": min(max_results // len(expanded_queries[:6]), 30),
+                        "fields": "title,authors,abstract,year,journal,citationCount,openAccessPdf,externalIds"
+                    }
                     
-                    for item in data.get("data", []):
-                        try:
-                            authors = [author.get("name", "") for author in item.get("authors", [])]
-                            abstract = item.get("abstract") or "No abstract available"
+                    async with session.get(url, params=params) as response:
+                        if response.status == 200:
+                            data = await response.json()
                             
-                            # Get DOI from external IDs
-                            doi = None
-                            external_ids = item.get("externalIds", {})
-                            if external_ids and "DOI" in external_ids:
-                                doi = external_ids["DOI"]
-                            
-                            # Get PDF URL
-                            url = None
-                            open_access = item.get("openAccessPdf")
-                            if open_access and open_access.get("url"):
-                                url = open_access["url"]
-                            
-                            paper = Paper(
-                                title=item.get("title", "No title"),
-                                authors=authors,
-                                abstract=abstract,
-                                year=item.get("year", 2024),
-                                journal=item.get("journal", {}).get("name", "Unknown Journal"),
-                                doi=doi,
-                                url=url,
-                                citations=item.get("citationCount"),
-                                source="semantic_scholar"
-                            )
-                            papers.append(paper)
-                            
-                        except Exception as e:
-                            logging.error(f"Error parsing Semantic Scholar paper: {e}")
-                            continue
+                            for item in data.get("data", []):
+                                try:
+                                    authors = [author.get("name", "") for author in item.get("authors", [])]
+                                    abstract = item.get("abstract") or "No abstract available"
+                                    
+                                    # Get DOI from external IDs
+                                    doi = None
+                                    external_ids = item.get("externalIds", {})
+                                    if external_ids and "DOI" in external_ids:
+                                        doi = external_ids["DOI"]
+                                    
+                                    # Get PDF URL
+                                    url_link = None
+                                    open_access = item.get("openAccessPdf")
+                                    if open_access and open_access.get("url"):
+                                        url_link = open_access["url"]
+                                    
+                                    paper = Paper(
+                                        title=item.get("title", "No title"),
+                                        authors=authors,
+                                        abstract=abstract,
+                                        year=item.get("year", 2024),
+                                        journal=item.get("journal", {}).get("name", "Unknown Journal"),
+                                        doi=doi,
+                                        url=url_link,
+                                        citations=item.get("citationCount"),
+                                        source="semantic_scholar"
+                                    )
+                                    papers.append(paper)
+                                    
+                                except Exception as e:
+                                    logging.error(f"Error parsing Semantic Scholar paper: {e}")
+                                    continue
+                        
+                        # Rate limiting
+                        await asyncio.sleep(0.2)
+                        
+                except Exception as e:
+                    logging.error(f"Error in Semantic Scholar query '{search_query}': {e}")
+                    continue
                             
         except Exception as e:
             logging.error(f"Error searching Semantic Scholar: {e}")
