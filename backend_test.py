@@ -2,10 +2,11 @@ import requests
 import sys
 import json
 import time
+import concurrent.futures
 from datetime import datetime
 
 class ResearchAssistantAPITester:
-    def __init__(self, base_url="https://scholarly-digest.preview.emergentagent.com"):
+    def __init__(self, base_url="https://7abf3c4a-34a5-4355-aab4-64dbe782e36f.preview.emergentagent.com"):
         self.base_url = base_url
         self.api_url = f"{base_url}/api"
         self.tests_run = 0
