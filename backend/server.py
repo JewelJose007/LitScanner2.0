@@ -580,6 +580,17 @@ review_generator = LiteratureReviewGenerator()
 @api_router.post("/search-papers")
 async def search_papers(query: ResearchQuery):
     """Search for research papers across multiple academic databases"""
+    
+    # Input validation
+    if not query.title or len(query.title.strip()) < 5:
+        raise HTTPException(
+            status_code=422, 
+            detail="Research topic must be at least 5 characters long"
+        )
+    
+    # Clean up query
+    query.title = query.title.strip()
+    
     all_papers = []
     
     try:
@@ -605,14 +616,36 @@ async def search_papers(query: ResearchQuery):
         if query.year_range:
             all_papers = [p for p in all_papers if query.year_range[0] <= p.year <= query.year_range[1]]
         
-        # Remove duplicates by title similarity
+        # Remove duplicates by title similarity and DOI
         unique_papers = []
         seen_titles = set()
+        seen_dois = set()
+        
         for paper in all_papers:
-            title_normalized = re.sub(r'[^\w\s]', '', paper.title.lower())
-            if title_normalized not in seen_titles:
+            # Check DOI first (most reliable)
+            if paper.doi and paper.doi in seen_dois:
+                continue
+            if paper.doi:
+                seen_dois.add(paper.doi)
+            
+            # Check title similarity
+            title_normalized = re.sub(r'[^\w\s]', '', paper.title.lower()).strip()
+            title_words = set(title_normalized.split())
+            
+            # Skip if very similar title already exists
+            is_duplicate = False
+            for seen_title in seen_titles:
+                seen_words = set(seen_title.split())
+                if len(title_words.intersection(seen_words)) / max(len(title_words), len(seen_words)) > 0.8:
+                    is_duplicate = True
+                    break
+            
+            if not is_duplicate and len(title_normalized) > 10:
                 seen_titles.add(title_normalized)
                 unique_papers.append(paper)
+        
+        # Sort by citation count (descending) then by year (descending)
+        unique_papers.sort(key=lambda x: (x.citations or 0, x.year), reverse=True)
         
         # Limit to max_papers
         final_papers = unique_papers[:query.max_papers]
@@ -625,26 +658,46 @@ async def search_papers(query: ResearchQuery):
                 upsert=True
             )
         
+        # Log expanded queries for debugging
+        if final_papers:
+            sample_queries = api_client.expand_queries(query.title)
+            logging.info(f"Query '{query.title}' expanded to: {sample_queries[:5]}...")
+        
         return {
             "query": query.title,
             "total_found": len(final_papers),
             "papers": final_papers,
-            "sources_searched": query.sources
+            "sources_searched": query.sources,
+            "search_strategy": "multi-query expansion with deduplication"
         }
         
     except Exception as e:
         logging.error(f"Error in search_papers: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=f"Search failed: {str(e)}")
 
 @api_router.post("/generate-review")
 async def generate_literature_review(request: ReviewRequest):
     """Generate comprehensive literature review from papers"""
+    
+    # Input validation
+    if not request.query_title or len(request.query_title.strip()) < 5:
+        raise HTTPException(
+            status_code=422,
+            detail="Query title must be at least 5 characters long"
+        )
+    
+    if not request.papers or len(request.papers) < 3:
+        raise HTTPException(
+            status_code=422,
+            detail="At least 3 papers are required to generate a meaningful literature review"
+        )
+    
     try:
         review = await review_generator.generate_review(request.query_title, request.papers)
         return review
     except Exception as e:
         logging.error(f"Error generating literature review: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=f"Review generation failed: {str(e)}")
 
 @api_router.get("/reviews")
 async def get_reviews():
