@@ -168,39 +168,57 @@ class AcademicAPIClient:
         return unique_queries[:15]
 
     async def search_pubmed(self, query: str, max_results: int = 100) -> List[Paper]:
-        """Search PubMed using E-utilities API"""
+        """Search PubMed using E-utilities API with query expansion"""
         papers = []
         session = await self.get_session()
         
+        # Expand queries for comprehensive search
+        expanded_queries = self.expand_queries(query)
+        logging.info(f"Expanded '{query}' into {len(expanded_queries)} queries")
+        
+        collected_pmids = set()
+        
         try:
-            # Step 1: Search for PMIDs
-            search_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
-            search_params = {
-                "db": "pubmed",
-                "term": query,
-                "retmax": min(max_results, 1000),
-                "retmode": "json"
-            }
-            
-            async with session.get(search_url, params=search_params) as response:
-                if response.status == 200:
-                    search_data = await response.json()
-                    pmids = search_data.get("esearchresult", {}).get("idlist", [])
+            # Search each expanded query
+            for search_query in expanded_queries[:8]:  # Limit to prevent API overload
+                try:
+                    # Step 1: Search for PMIDs
+                    search_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
+                    search_params = {
+                        "db": "pubmed",
+                        "term": search_query,
+                        "retmax": min(max_results // len(expanded_queries[:8]), 50),
+                        "retmode": "json"
+                    }
                     
-                    if pmids:
-                        # Step 2: Fetch detailed info for PMIDs
-                        fetch_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
-                        fetch_params = {
-                            "db": "pubmed",
-                            "id": ",".join(pmids[:max_results]),
-                            "retmode": "xml"
-                        }
+                    async with session.get(search_url, params=search_params) as response:
+                        if response.status == 200:
+                            search_data = await response.json()
+                            pmids = search_data.get("esearchresult", {}).get("idlist", [])
+                            collected_pmids.update(pmids)
+                            
+                            # Rate limiting
+                            await asyncio.sleep(0.1)
+                            
+                except Exception as e:
+                    logging.error(f"Error in PubMed query '{search_query}': {e}")
+                    continue
+            
+            # Step 2: Fetch detailed info for all collected PMIDs
+            if collected_pmids:
+                pmid_list = list(collected_pmids)[:max_results]
+                fetch_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
+                fetch_params = {
+                    "db": "pubmed",
+                    "id": ",".join(pmid_list),
+                    "retmode": "xml"
+                }
+                
+                async with session.get(fetch_url, params=fetch_params) as fetch_response:
+                    if fetch_response.status == 200:
+                        xml_content = await fetch_response.text()
+                        papers.extend(self._parse_pubmed_xml(xml_content))
                         
-                        async with session.get(fetch_url, params=fetch_params) as fetch_response:
-                            if fetch_response.status == 200:
-                                xml_content = await fetch_response.text()
-                                papers.extend(self._parse_pubmed_xml(xml_content))
-                                
         except Exception as e:
             logging.error(f"Error searching PubMed: {e}")
         
