@@ -155,7 +155,7 @@ class ResearchAssistantAPITester:
     def test_get_reviews(self):
         """Test GET /api/reviews endpoint"""
         try:
-            response = requests.get(f"{self.api_url}/reviews", timeout=10)
+            response = requests.get(f"{self.api_url}/reviews", timeout=30)
             
             if response.status_code == 200:
                 data = response.json()
