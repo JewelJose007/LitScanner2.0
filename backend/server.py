@@ -357,50 +357,63 @@ class AcademicAPIClient:
         return papers
 
     async def search_openalex(self, query: str, max_results: int = 100) -> List[Paper]:
-        """Search OpenAlex API"""
+        """Search OpenAlex API with query expansion"""
         papers = []
         session = await self.get_session()
         
+        # Expand queries for comprehensive search
+        expanded_queries = self.expand_queries(query)
+        
         try:
-            url = "https://api.openalex.org/works"
-            params = {
-                "search": query,
-                "per-page": min(max_results, 200),
-                "filter": "type:article"
-            }
-            
-            async with session.get(url, params=params) as response:
-                if response.status == 200:
-                    data = await response.json()
+            # Search each expanded query
+            for search_query in expanded_queries[:6]:  # Limit for API performance
+                try:
+                    url = "https://api.openalex.org/works"
+                    params = {
+                        "search": search_query,
+                        "per-page": min(max_results // len(expanded_queries[:6]), 50),
+                        "filter": "type:article"
+                    }
                     
-                    for item in data.get("results", []):
-                        try:
-                            authors = []
-                            for authorship in item.get("authorships", []):
-                                author = authorship.get("author", {})
-                                if author.get("display_name"):
-                                    authors.append(author["display_name"])
+                    async with session.get(url, params=params) as response:
+                        if response.status == 200:
+                            data = await response.json()
                             
-                            # Extract abstract
-                            inverted_abstract = item.get("abstract_inverted_index", {})
-                            abstract = self._reconstruct_abstract(inverted_abstract) if inverted_abstract else "No abstract available"
-                            
-                            paper = Paper(
-                                title=item.get("title", "No title"),
-                                authors=authors,
-                                abstract=abstract,
-                                year=item.get("publication_year", 2024),
-                                journal=item.get("host_venue", {}).get("display_name", "Unknown Journal"),
-                                doi=item.get("doi"),
-                                url=item.get("open_access", {}).get("oa_url"),
-                                citations=item.get("cited_by_count"),
-                                source="openalex"
-                            )
-                            papers.append(paper)
-                            
-                        except Exception as e:
-                            logging.error(f"Error parsing OpenAlex paper: {e}")
-                            continue
+                            for item in data.get("results", []):
+                                try:
+                                    authors = []
+                                    for authorship in item.get("authorships", []):
+                                        author = authorship.get("author", {})
+                                        if author.get("display_name"):
+                                            authors.append(author["display_name"])
+                                    
+                                    # Extract abstract
+                                    inverted_abstract = item.get("abstract_inverted_index", {})
+                                    abstract = self._reconstruct_abstract(inverted_abstract) if inverted_abstract else "No abstract available"
+                                    
+                                    paper = Paper(
+                                        title=item.get("title", "No title"),
+                                        authors=authors,
+                                        abstract=abstract,
+                                        year=item.get("publication_year", 2024),
+                                        journal=item.get("host_venue", {}).get("display_name", "Unknown Journal"),
+                                        doi=item.get("doi"),
+                                        url=item.get("open_access", {}).get("oa_url"),
+                                        citations=item.get("cited_by_count"),
+                                        source="openalex"
+                                    )
+                                    papers.append(paper)
+                                    
+                                except Exception as e:
+                                    logging.error(f"Error parsing OpenAlex paper: {e}")
+                                    continue
+                        
+                        # Rate limiting
+                        await asyncio.sleep(0.1)
+                        
+                except Exception as e:
+                    logging.error(f"Error in OpenAlex query '{search_query}': {e}")
+                    continue
                             
         except Exception as e:
             logging.error(f"Error searching OpenAlex: {e}")
